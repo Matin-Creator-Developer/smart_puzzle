@@ -96,6 +96,17 @@ class _PuzzleHomeScreenState extends State<PuzzleHomeScreen> {
     );
   }
 
+
+  void _rateApp() async {
+    final url = Uri.parse('bazaar://details?id=ir.matinmohammadi.puzzle');
+    try {
+      final launched = await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (!launched) {
+        await launchUrl(Uri.parse('https://cafebazaar.ir/app/ir.matinmohammadi.puzzle'), mode: LaunchMode.externalApplication);
+      }
+    } catch (_) {}
+  }
+
   void _openCoinStore() {
     showDialog(
       context: context,
@@ -169,6 +180,10 @@ class _PuzzleHomeScreenState extends State<PuzzleHomeScreen> {
               const SizedBox(width: 5),
               Text('$_coins سکه', style: const TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold)),
               IconButton(onPressed: _openCoinStore, icon: const Icon(Icons.add_circle, color: Color(0xFF00F5D4))),
+              IconButton(
+                onPressed: () => _rateApp(), 
+                icon: const Icon(Icons.star, color: Colors.amber, size: 28)
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -238,6 +253,7 @@ class _PuzzleBoardState extends State<PuzzleBoard> {
   bool _isSolved = false;
   int _wrongAttempts = 0;
   int? _selectedPieceId;
+  int _solvedCount = 0;
 
   @override
   void initState() {
@@ -245,7 +261,14 @@ class _PuzzleBoardState extends State<PuzzleBoard> {
     if (widget.difficulty == 'آسان') { rows = 4; cols = 6; }
     else if (widget.difficulty == 'متوسط') { rows = 5; cols = 8; }
     else { rows = 6; cols = 10; }
+    _loadSolvedCount();
     _loadGameState();
+  }
+
+
+  Future<void> _loadSolvedCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    _solvedCount = prefs.getInt('puzzle_solved_count') ?? 0;
   }
 
   Future<void> _loadGameState() async {
@@ -323,6 +346,38 @@ class _PuzzleBoardState extends State<PuzzleBoard> {
       HapticFeedback.vibrate();
       SharedPreferences.getInstance().then((p) => p.remove('puzzle_state_${widget.difficulty}'));
       
+
+      _solvedCount++;
+      SharedPreferences.getInstance().then((p) => p.setInt('puzzle_solved_count', _solvedCount));
+
+      if (_solvedCount == 3) {
+        Future.delayed(const Duration(milliseconds: 1500), () {
+          if (!mounted) return;
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF0F1626),
+              title: const Text('⭐ از بازی راضی هستی؟', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold)),
+              content: const Text('تا الان ۳ تا پازل رو حل کردی! اگه از بازی لذت می‌بری، یه ۵ ستاره توی بازار به ما بده تا انگیزه بگیریم.', style: TextStyle(color: Colors.white)),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    final url = Uri.parse('bazaar://details?id=ir.matinmohammadi.puzzle');
+                    launchUrl(url, mode: LaunchMode.externalApplication).catchError((_) => launchUrl(Uri.parse('https://cafebazaar.ir/app/ir.matinmohammadi.puzzle'), mode: LaunchMode.externalApplication));
+                  },
+                  child: const Text('باشه، ۵ ستاره می‌دم 🌟', style: TextStyle(color: Color(0xFF00F5D4), fontWeight: FontWeight.bold)),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('بعداً', style: TextStyle(color: Colors.white54)),
+                )
+              ],
+            ),
+          );
+        });
+      }
+
       showDialog(
         context: context, barrierDismissible: false,
         builder: (ctx) => AlertDialog(
