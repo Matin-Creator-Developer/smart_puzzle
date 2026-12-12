@@ -1,748 +1,506 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'store_billing.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SmartPuzzleApp());
+  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  final prefs = await SharedPreferences.getInstance();
+  int coins = prefs.getInt('puzzle_coins') ?? 10;
+  runApp(SmartPuzzleApp(initialCoins: coins));
 }
 
 class SmartPuzzleApp extends StatelessWidget {
-  const SmartPuzzleApp({super.key});
+  final int initialCoins;
+  const SmartPuzzleApp({super.key, required this.initialCoins});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'پازل هوشمند',
+      title: 'Smart Puzzle',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF38BDF8),
-          secondary: Color(0xFFF59E0B),
-        ),
-      ),
-      builder: (context, child) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: child!,
-      ),
-      home: const HomeScreen(),
+      theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF00F5D4), brightness: Brightness.dark)),
+      home: PuzzleHomeScreen(initialCoins: initialCoins),
     );
   }
 }
 
-// ==================== صفحه اصلی ====================
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
-
+class PuzzleHomeScreen extends StatefulWidget {
+  final int initialCoins;
+  const PuzzleHomeScreen({super.key, required this.initialCoins});
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<PuzzleHomeScreen> createState() => _PuzzleHomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  int coins = 500;
-  int puzzleGrid = 3; // 3, 4, 5
-  int colorGrid = 14; // 10, 14, 20
+class _PuzzleHomeScreenState extends State<PuzzleHomeScreen> {
   final ImagePicker _picker = ImagePicker();
+  late int _coins;
+  File? _imageFile;
+  bool _isPlaying = false;
+  String _difficulty = 'آسان';
+  int _layoutType = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadCoins();
+    _coins = widget.initialCoins;
   }
 
-  Future<void> _loadCoins() async {
+  void _updateCoins(int amount) async {
+    setState(() => _coins += amount);
     final prefs = await SharedPreferences.getInstance();
-    setState(() => coins = prefs.getInt('sp_coins') ?? 500);
+    await prefs.setInt('puzzle_coins', _coins);
   }
 
-  Future<void> _updateCoins(int delta) async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() => coins = max(0, coins + delta));
-    await prefs.setInt('sp_coins', coins);
-  }
-
-  // ساخت یک عکس نمونه رنگی برای تست سریع بدون گالری
-  Uint8List _generateSampleImage() {
-    final sample = img.Image(width: 240, height: 240);
-    for (int y = 0; y < 240; y++) {
-      for (int x = 0; x < 240; x++) {
-        if (y < 140) {
-          // آسمان و خورشید
-          final distSun = sqrt(pow(x - 180, 2) + pow(y - 55, 2));
-          if (distSun < 32) {
-            sample.setPixelRgb(x, y, 250, 204, 21);
-          } else {
-            sample.setPixelRgb(x, y, 56, 189, 248);
-          }
-        } else {
-          // چمن و خانه ساده
-          if (x > 55 && x < 145 && y > 115 && y < 205) {
-            sample.setPixelRgb(x, y, 239, 68, 68);
-          } else {
-            sample.setPixelRgb(x, y, 34, 197, 94);
-          }
-        }
-      }
+  Future<void> _pickImage() async {
+    final XFile? pickedFile = await _picker.pickImage(source: ImageSource.gallery);
+    if (pickedFile != null) {
+      setState(() { _imageFile = File(pickedFile.path); _isPlaying = true; });
     }
-    return Uint8List.fromList(img.encodePng(sample));
   }
 
-  Future<void> _startGame({required bool isColoring, required bool fromGallery}) async {
-    Uint8List? bytes;
-    if (fromGallery) {
-      final XFile? file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1024);
-      if (file == null) return;
-      bytes = await file.readAsBytes();
-    } else {
-      bytes = _generateSampleImage();
-    }
-
-    if (!mounted) return;
-    if (isColoring) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ColorByNumberScreen(
-            imageBytes: bytes!,
-            gridSize: colorGrid,
-            coins: coins,
-            onCoinsChange: _updateCoins,
-          ),
-        ),
-      );
-    } else {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => SmartPuzzleScreen(
-            imageBytes: bytes!,
-            gridSize: puzzleGrid,
-            coins: coins,
-            onCoinsChange: _updateCoins,
-          ),
-        ),
-      );
-    }
-    _loadCoins();
-  }
-
-  void _openShop() {
-    final packs = [
-      {'coins': 1000, 'price': '۱۰,۰۰۰ تومان'},
-      {'coins': 6000, 'price': '۵۰,۰۰۰ تومان'},
-      {'coins': 15000, 'price': '۱۰۰,۰۰۰ تومان'},
-      {'coins': 90000, 'price': '۵۰۰,۰۰۰ تومان'},
-      {'coins': 250000, 'price': '۱,۰۰۰,۰۰۰ تومان'},
-    ];
-    showModalBottomSheet(
+  void _showCheaterPopup() {
+    showDialog(
       context: context,
-      backgroundColor: const Color(0xFF1E293B),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('💎 فروشگاه سکه پازل هوشمند', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            const Text('آماده اتصال به پرداخت بازار/مایکت و Cloudflare Workers 🛡️',
-                style: TextStyle(fontSize: 12, color: Colors.white60)),
-            const SizedBox(height: 12),
-            ...packs.map((p) => Card(
-                  color: const Color(0xFF0F172A),
-                  child: ListTile(
-                    leading: const Text('🪙', style: TextStyle(fontSize: 24)),
-                    title: Text('${p['coins']} سکه', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    trailing: ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF59E0B), foregroundColor: Colors.black),
-                      onPressed: () {
-                        _updateCoins(p['coins'] as int);
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('${p['coins']} سکه اضافه شد! (حالت تست) 💎')),
-                        );
-                      },
-                      child: Text(p['price'] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                )),
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1A0A0A),
+          title: const Text('🚨 تشخیص تقلب', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 22)),
+          content: const Text(
+            'رفیق من زرنگ‌تر از تو هستم 😂\nنمی‌تونی سر من کلاه بزاری 😂\n\nزود تند سریع برنامه رو پاک کن و از دکمه‌های زیر، از فروشگاه رسمی دانلود کن:',
+            style: TextStyle(color: Colors.white, fontSize: 16, height: 1.5),
+          ),
+          actions: [
+            ElevatedButton.icon(
+              onPressed: () {}, 
+              icon: const Icon(Icons.download),
+              label: const Text('دانلود از بازار'),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {}, 
+              icon: const Icon(Icons.download),
+              label: const Text('دانلود از مایکت'),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue, foregroundColor: Colors.white),
+            ),
           ],
         ),
       ),
     );
   }
 
+  void _openCoinStore() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0F1626),
+        title: const Text('🪙 فروشگاه سکه', style: TextStyle(color: Color(0xFF00F5D4))),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildStoreItem('۵۰ سکه', 'puzzle_50_coins', 50),
+            _buildStoreItem('۱۰۰ سکه', 'puzzle_100_coins', 100),
+            _buildStoreItem('۵۰۰ سکه', 'puzzle_500_coins', 500),
+            _buildStoreItem('۱۰۰۰ سکه', 'puzzle_1000_coins', 1000),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStoreItem(String title, String sku, int coinAmount) {
+    return ListTile(
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+      trailing: const Icon(Icons.shopping_cart, color: Color(0xFF00F5D4)),
+      onTap: () async {
+        final result = await BmStoreBilling.purchase(sku: sku);
+        if (result != null) {
+          if (result['status'] == 'cheater') {
+            if (mounted) Navigator.pop(context);
+            _showCheaterPopup();
+            return;
+          } else if (result['status'] == 'success') {
+            _updateCoins(result['coins']);
+            if (mounted) {
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${result['coins']} سکه اضافه شد! 🎉'), backgroundColor: Colors.green));
+            }
+          }
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(BmStoreBilling.lastError), backgroundColor: Colors.red));
+          }
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('🧩 پازل هوشمند', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          TextButton.icon(
-            onPressed: _openShop,
-            icon: const Text('🪙', style: TextStyle(fontSize: 18)),
-            label: Text('$coins', style: const TextStyle(color: Color(0xFFFACC15), fontSize: 16, fontWeight: FontWeight.bold)),
-          ),
-          IconButton(onPressed: _openShop, icon: const Icon(Icons.storefront, color: Color(0xFF38BDF8))),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // کارت پازل هوشمند
-          _buildModeCard(
-            title: '🧩 پازل هوشمند (عکس به پازل)',
-            subtitle: 'هر عکسی از گالری انتخاب کن و تبدیلش کن به پازل!',
-            color: const Color(0xFF2563EB),
-            difficultyWidget: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 3, label: Text('آسان 3×3')),
-                ButtonSegment(value: 4, label: Text('متوسط 4×4')),
-                ButtonSegment(value: 5, label: Text('سخت 5×5')),
-              ],
-              selected: {puzzleGrid},
-              onSelectionChanged: (s) => setState(() => puzzleGrid = s.first),
-            ),
-            onGallery: () => _startGame(isColoring: false, fromGallery: true),
-            onSample: () => _startGame(isColoring: false, fromGallery: false),
-          ),
-          const SizedBox(height: 16),
-          // کارت رنگ‌آمیزی با اعداد
-          _buildModeCard(
-            title: '🎨 رنگ‌آمیزی با اعداد (Color by Number)',
-            subtitle: 'عکست رو خودکار شماره‌گذاری می‌کنیم تا با آرامش رنگش کنی!',
-            color: const Color(0xFF7C3AED),
-            difficultyWidget: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 10, label: Text('ساده')),
-                ButtonSegment(value: 14, label: Text('متوسط')),
-                ButtonSegment(value: 20, label: Text('حرفه‌ای')),
-              ],
-              selected: {colorGrid},
-              onSelectionChanged: (s) => setState(() => colorGrid = s.first),
-            ),
-            onGallery: () => _startGame(isColoring: true, fromGallery: true),
-            onSample: () => _startGame(isColoring: true, fromGallery: false),
-          ),
-        ],
-      ),
+      backgroundColor: const Color(0xFF070A12),
+      body: _isPlaying && _imageFile != null
+          ? PuzzleBoard(
+              imageFile: _imageFile!, difficulty: _difficulty, layoutType: _layoutType,
+              coins: _coins, onCoinUpdate: _updateCoins, onExit: () => setState(() => _isPlaying = false),
+            )
+          : _buildHomeScreen(),
     );
   }
 
-  Widget _buildModeCard({
-    required String title,
-    required String subtitle,
-    required Color color,
-    required Widget difficultyWidget,
-    required VoidCallback onGallery,
-    required VoidCallback onSample,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color, width: 1.5),
-      ),
+  Widget _buildHomeScreen() {
+    return Center(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          Text(subtitle, style: const TextStyle(fontSize: 13, color: Colors.white70)),
-          const SizedBox(height: 14),
-          difficultyWidget,
-          const SizedBox(height: 14),
+          const Icon(Icons.extension, size: 60, color: Color(0xFF00F5D4)),
+          const SizedBox(height: 10),
           Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Expanded(
-                flex: 2,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: color,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onPressed: onGallery,
-                  icon: const Icon(Icons.photo_library),
-                  label: const Text('انتخاب از گالری', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
-                  onPressed: onSample,
-                  child: const Text('تست آماده'),
-                ),
-              ),
+              const Icon(Icons.monetization_on, color: Colors.amber),
+              const SizedBox(width: 5),
+              Text('$_coins سکه', style: const TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold)),
+              IconButton(onPressed: _openCoinStore, icon: const Icon(Icons.add_circle, color: Color(0xFF00F5D4))),
             ],
-          )
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: ['آسان', 'متوسط', 'سخت'].map((level) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                child: ChoiceChip(
+                  label: Text(level),
+                  selected: _difficulty == level,
+                  onSelected: (val) => setState(() => _difficulty = level),
+                  selectedColor: const Color(0xFF00F5D4),
+                  labelStyle: TextStyle(color: _difficulty == level ? Colors.black : Colors.white),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: ['چیدمان ۱', 'چیدمان ۲', 'چیدمان ۳'].map((layout) {
+              int idx = ['چیدمان ۱', 'چیدمان ۲', 'چیدمان ۳'].indexOf(layout);
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                child: ChoiceChip(
+                  label: Text(layout),
+                  selected: _layoutType == idx,
+                  onSelected: (val) => setState(() => _layoutType = idx),
+                  selectedColor: const Color(0xFF9B5DE5),
+                  labelStyle: TextStyle(color: _layoutType == idx ? Colors.white : Colors.white70),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: _pickImage,
+            icon: const Icon(Icons.photo_library),
+            label: const Text('انتخاب عکس از گالری', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00F5D4), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12)),
+          ),
         ],
       ),
     );
   }
 }
 
-// ==================== صفحه بازی پازل ====================
-class SmartPuzzleScreen extends StatefulWidget {
-  final Uint8List imageBytes;
-  final int gridSize;
+class PuzzleBoard extends StatefulWidget {
+  final File imageFile;
+  final String difficulty;
+  final int layoutType;
   final int coins;
-  final Future<void> Function(int delta) onCoinsChange;
+  final Function(int) onCoinUpdate;
+  final VoidCallback onExit;
 
-  const SmartPuzzleScreen({
-    super.key,
-    required this.imageBytes,
-    required this.gridSize,
-    required this.coins,
-    required this.onCoinsChange,
-  });
+  const PuzzleBoard({super.key, required this.imageFile, required this.difficulty, required this.layoutType, required this.coins, required this.onCoinUpdate, required this.onExit});
 
   @override
-  State<SmartPuzzleScreen> createState() => _SmartPuzzleScreenState();
+  State<PuzzleBoard> createState() => _PuzzleBoardState();
 }
 
-class _SmartPuzzleScreenState extends State<SmartPuzzleScreen> {
-  ui.Image? _uiImage;
-  late List<int> tiles;
-  int? selectedIndex;
-  int moves = 0;
-  late int currentCoins;
-  bool showPreview = false;
+class _PuzzleBoardState extends State<PuzzleBoard> {
+  late int rows, cols;
+  late List<int> _boardSlots;
+  late List<Map<String, dynamic>> _trayPieces;
+  bool _isSolved = false;
+  int _wrongAttempts = 0;
+  int? _selectedPieceId;
 
   @override
   void initState() {
     super.initState();
-    currentCoins = widget.coins;
-    final total = widget.gridSize * widget.gridSize;
-    tiles = List.generate(total, (i) => i)..shuffle(Random());
-    _decodeImage();
+    if (widget.difficulty == 'آسان') { rows = 4; cols = 6; }
+    else if (widget.difficulty == 'متوسط') { rows = 5; cols = 8; }
+    else { rows = 6; cols = 10; }
+    _loadGameState();
   }
 
-  Future<void> _decodeImage() async {
-    final decoded = await decodeImageFromList(widget.imageBytes);
-    setState(() => _uiImage = decoded);
-  }
-
-  void _onTileTap(int index) {
-    HapticFeedback.lightImpact();
-    if (selectedIndex == null) {
-      setState(() => selectedIndex = index);
-    } else if (selectedIndex == index) {
-      setState(() => selectedIndex = null);
-    } else {
-      setState(() {
-        final tmp = tiles[selectedIndex!];
-        tiles[selectedIndex!] = tiles[index];
-        tiles[index] = tmp;
-        selectedIndex = null;
-        moves++;
-      });
-      _checkWin();
+  Future<void> _loadGameState() async {
+    final prefs = await SharedPreferences.getInstance();
+    String? saved = prefs.getString('puzzle_state_${widget.difficulty}');
+    
+    if (saved != null) {
+      try {
+        final data = jsonDecode(saved);
+        setState(() {
+          _boardSlots = List<int>.from(data['board']);
+          _trayPieces = List<Map<String, dynamic>>.from(data['tray'].map((x) => Map<String, dynamic>.from(x)));
+          _wrongAttempts = data['wrong'];
+          _isSolved = data['solved'];
+        });
+        return;
+      } catch (e) {
+        debugPrint('Error loading state: $e');
+      }
     }
+    _initPuzzle();
   }
 
-  Future<void> _useHint() async {
-    if (currentCoins < 50) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('سکه کافی نداری! (۵۰ سکه لازمه) 🪙')));
-      return;
-    }
-    final wrongIdx = tiles.indexWhere((val) => tiles.indexOf(val) != val);
-    if (wrongIdx == -1) return;
+  Future<void> _saveGameState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final data = {
+      'board': _boardSlots,
+      'tray': _trayPieces,
+      'wrong': _wrongAttempts,
+      'solved': _isSolved,
+    };
+    await prefs.setString('puzzle_state_${widget.difficulty}', jsonEncode(data));
+  }
 
-    final correctVal = wrongIdx;
-    final currentPosOfCorrectVal = tiles.indexOf(correctVal);
-
-    await widget.onCoinsChange(-50);
-    HapticFeedback.mediumImpact();
-    setState(() {
-      currentCoins -= 50;
-      final tmp = tiles[wrongIdx];
-      tiles[wrongIdx] = tiles[currentPosOfCorrectVal];
-      tiles[currentPosOfCorrectVal] = tmp;
+  void _initPuzzle() {
+    int total = rows * cols;
+    _boardSlots = List.filled(total, -1);
+    _trayPieces = List.generate(total, (index) {
+      return {
+        'id': index,
+        'offset': {'dx': Random().nextDouble() * 40, 'dy': Random().nextDouble() * 40},
+        'angle': (Random().nextDouble() - 0.5) * 0.5,
+        'z': index,
+      };
     });
-    _checkWin();
+    _trayPieces.shuffle(Random());
+    _isSolved = false;
+    _wrongAttempts = 0;
+    _selectedPieceId = null;
+    _saveGameState();
+  }
+
+  void _handleDrop(int pieceId, int slotIndex) {
+    if (_boardSlots[slotIndex] != -1) return;
+    if (pieceId == slotIndex) {
+      setState(() {
+        _boardSlots[slotIndex] = pieceId;
+        _trayPieces.removeWhere((p) => p['id'] == pieceId);
+        _checkWin();
+      });
+      _saveGameState();
+      HapticFeedback.lightImpact();
+    } else {
+      setState(() => _wrongAttempts++);
+      _saveGameState();
+      SystemSound.play(SystemSoundType.alert);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('قطعه درست نیست!', textAlign: TextAlign.center), backgroundColor: Colors.redAccent, duration: Duration(milliseconds: 600)));
+    }
   }
 
   void _checkWin() {
-    for (int i = 0; i < tiles.length; i++) {
-      if (tiles[i] != i) return;
+    if (_trayPieces.isEmpty) {
+      setState(() => _isSolved = true);
+      widget.onCoinUpdate(2);
+      HapticFeedback.vibrate();
+      SharedPreferences.getInstance().then((p) => p.remove('puzzle_state_${widget.difficulty}'));
+      
+      showDialog(
+        context: context, barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF0F1626),
+          title: const Text('🎉 تبریک!', style: TextStyle(color: Color(0xFF00F5D4), fontWeight: FontWeight.bold)),
+          content: Text('پازل رو حل کردی! ۲ سکه جایزه گرفتی 🪙\nاشتباهات: $_wrongAttempts', style: const TextStyle(color: Colors.white)),
+          actions: [
+            TextButton(onPressed: () { Navigator.pop(ctx); setState(() => _initPuzzle()); }, child: const Text('بازی مجدد', style: TextStyle(color: Color(0xFF00F5D4)))),
+            TextButton(onPressed: () { Navigator.pop(ctx); widget.onExit(); }, child: const Text('خروج', style: TextStyle(color: Colors.white54))),
+          ],
+        ),
+      );
     }
-    HapticFeedback.heavyImpact();
-    widget.onCoinsChange(100);
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('🎉 آفرین! پازل کامل شد!'),
-        content: Text('تعداد حرکت: $moves\nجایزه: +100 سکه 🪙'),
-        actions: [
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              Navigator.pop(context);
-            },
-            child: const Text('عالی! بازگشت'),
-          ),
-        ],
-      ),
-    );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
-        title: Text('پازل ${widget.gridSize}×${widget.gridSize} | حرکت: $moves'),
-        actions: [
-          IconButton(
-            icon: Icon(showPreview ? Icons.visibility_off : Icons.visibility),
-            onPressed: () => setState(() => showPreview = !showPreview),
-            tooltip: 'نمایش عکس اصلی',
-          ),
-          TextButton.icon(
-            onPressed: _useHint,
-            icon: const Icon(Icons.lightbulb, color: Color(0xFFFACC15)),
-            label: const Text('راهنما (50)', style: TextStyle(color: Color(0xFFFACC15))),
-          ),
-        ],
-      ),
-      body: _uiImage == null
-          ? const Center(child: CircularProgressIndicator())
-          : Center(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: showPreview
-                      ? ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
-                          child: RawImage(image: _uiImage, fit: BoxFit.cover),
-                        )
-                      : GridView.builder(
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: widget.gridSize,
-                            crossAxisSpacing: 3,
-                            mainAxisSpacing: 3,
-                          ),
-                          itemCount: tiles.length,
-                          itemBuilder: (context, index) {
-                            final tileId = tiles[index];
-                            final isSelected = selectedIndex == index;
-                            final isCorrect = tileId == index;
-                            return GestureDetector(
-                              onTap: () => _onTileTap(index),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? const Color(0xFFFACC15)
-                                        : (isCorrect ? const Color(0xFF22C55E) : Colors.white24),
-                                    width: isSelected ? 3 : 1,
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(5),
-                                  child: CustomPaint(
-                                    painter: _TilePainter(
-                                      image: _uiImage!,
-                                      gridSize: widget.gridSize,
-                                      tileId: tileId,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ),
-    );
-  }
-}
-
-class _TilePainter extends CustomPainter {
-  final ui.Image image;
-  final int gridSize;
-  final int tileId;
-
-  _TilePainter({required this.image, required this.gridSize, required this.tileId});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final row = tileId ~/ gridSize;
-    final col = tileId % gridSize;
-    final srcSize = min(image.width, image.height).toDouble();
-    final offsetX = (image.width - srcSize) / 2;
-    final offsetY = (image.height - srcSize) / 2;
-    final cellSrc = srcSize / gridSize;
-
-    final srcRect = Rect.fromLTWH(offsetX + col * cellSrc, offsetY + row * cellSrc, cellSrc, cellSrc);
-    final dstRect = Rect.fromLTWH(0, 0, size.width, size.height);
-    canvas.drawImageRect(image, srcRect, dstRect, Paint());
-  }
-
-  @override
-  bool shouldRepaint(covariant _TilePainter old) => old.tileId != tileId;
-}
-
-// ==================== صفحه رنگ‌آمیزی با اعداد ====================
-class ColorByNumberScreen extends StatefulWidget {
-  final Uint8List imageBytes;
-  final int gridSize;
-  final int coins;
-  final Future<void> Function(int delta) onCoinsChange;
-
-  const ColorByNumberScreen({
-    super.key,
-    required this.imageBytes,
-    required this.gridSize,
-    required this.coins,
-    required this.onCoinsChange,
-  });
-
-  @override
-  State<ColorByNumberScreen> createState() => _ColorByNumberScreenState();
-}
-
-class _ColorByNumberScreenState extends State<ColorByNumberScreen> {
-  List<Color> palette = [];
-  List<int> targetColorIndex = [];
-  List<bool> painted = [];
-  int selectedPaletteIdx = 0;
-  late int currentCoins;
-  bool loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    currentCoins = widget.coins;
-    _processImage();
-  }
-
-  Future<void> _processImage() async {
-    final decoded = img.decodeImage(widget.imageBytes);
-    if (decoded == null) return;
-
-    final resized = img.copyResize(decoded, width: widget.gridSize, height: widget.gridSize);
-    final rawColors = <Color>[];
-    for (int y = 0; y < widget.gridSize; y++) {
-      for (int x = 0; x < widget.gridSize; x++) {
-        final p = resized.getPixel(x, y);
-        // گرد کردن رنگ‌ها برای کاهش تنوع به پالت تمیز
-        final r = ((p.r.toInt() ~/ 51) * 51).clamp(0, 255);
-        final g = ((p.g.toInt() ~/ 51) * 51).clamp(0, 255);
-        final b = ((p.b.toInt() ~/ 51) * 51).clamp(0, 255);
-        rawColors.add(Color.fromARGB(255, r, g, b));
-      }
-    }
-
-    // انتخاب حداکثر ۸ رنگ پرکاربرد
-    final freq = <int, int>{};
-    for (final c in rawColors) {
-      freq[c.value] = (freq[c.value] ?? 0) + 1;
-    }
-    final sortedVals = freq.keys.toList()..sort((a, b) => freq[b]!.compareTo(freq[a]!));
-    final topPalette = sortedVals.take(8).map((v) => Color(v)).toList();
-
-    // نسبت دادن هر پیکسل به نزدیک‌ترین رنگ پالت
-    final mapped = <int>[];
-    for (final c in rawColors) {
-      int bestIdx = 0;
-      int bestDist = 999999;
-      for (int i = 0; i < topPalette.length; i++) {
-        final pc = topPalette[i];
-        final d = (c.red - pc.red).abs() + (c.green - pc.green).abs() + (c.blue - pc.blue).abs();
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
-        }
-      }
-      mapped.add(bestIdx);
-    }
-
+  void _useNormalHint() {
+    if (widget.coins < 1) return;
+    if (_trayPieces.isEmpty) return;
+    final randomPiece = _trayPieces[Random().nextInt(_trayPieces.length)];
+    int pieceId = randomPiece['id'];
     setState(() {
-      palette = topPalette;
-      targetColorIndex = mapped;
-      painted = List.filled(mapped.length, false);
-      loading = false;
+      _boardSlots[pieceId] = pieceId;
+      _trayPieces.removeWhere((p) => p['id'] == pieceId);
+      widget.onCoinUpdate(-1);
+      _checkWin();
     });
+    _saveGameState();
   }
 
-  void _paintCell(int idx) {
-    if (painted[idx]) return;
-    if (targetColorIndex[idx] == selectedPaletteIdx) {
-      HapticFeedback.selectionClick();
-      setState(() => painted[idx] = true);
-      if (painted.every((e) => e)) {
-        HapticFeedback.heavyImpact();
-        widget.onCoinsChange(120);
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
-            title: const Text('🎨 شاهکار شد!'),
-            content: const Text('رنگ‌آمیزی کامل شد!\nجایزه: +120 سکه 🪙'),
-            actions: [
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  Navigator.pop(context);
-                },
-                child: const Text('بازگشت'),
-              ),
-            ],
-          ),
-        );
-      }
-    }
+  void _usePlusHint() {
+    if (widget.coins < 10) return;
+    if (_selectedPieceId == null) return;
+    int targetSlot = _selectedPieceId!;
+    setState(() {
+      _boardSlots[targetSlot] = targetSlot;
+      _trayPieces.removeWhere((p) => p['id'] == targetSlot);
+      widget.onCoinUpdate(-10);
+      _selectedPieceId = null;
+      _checkWin();
+    });
+    _saveGameState();
   }
 
-  Future<void> _useHint() async {
-    if (currentCoins < 30) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('سکه کافی نداری! (۳۰ سکه لازمه) 🪙')));
-      return;
-    }
-    int count = 0;
-    for (int i = 0; i < painted.length && count < 6; i++) {
-      if (!painted[i] && targetColorIndex[i] == selectedPaletteIdx) {
-        painted[i] = true;
-        count++;
-      }
-    }
-    if (count > 0) {
-      await widget.onCoinsChange(-30);
-      setState(() => currentCoins -= 30);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('🎨 رنگ‌آمیزی با اعداد'),
-        actions: [
-          TextButton.icon(
-            onPressed: _useHint,
-            icon: const Icon(Icons.auto_fix_high, color: Color(0xFFFACC15)),
-            label: const Text('راهنما (30)', style: TextStyle(color: Color(0xFFFACC15))),
-          ),
-        ],
+  Widget _buildPieceImage(int pieceId, double width, double height) {
+    int row = pieceId ~/ cols;
+    int col = pieceId % cols;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Image.file(widget.imageFile, fit: BoxFit.cover, width: width, height: height,
+        alignment: Alignment((col / (cols - 1)) * 2 - 1, (row / (rows - 1)) * 2 - 1),
       ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Expanded(
-                  child: InteractiveViewer(
-                    minScale: 0.8,
-                    maxScale: 5.0,
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: GridView.builder(
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: widget.gridSize,
-                            ),
-                            itemCount: targetColorIndex.length,
-                            itemBuilder: (context, idx) {
-                              final pIdx = targetColorIndex[idx];
-                              final isDone = painted[idx];
-                              final isHighlighted = !isDone && pIdx == selectedPaletteIdx;
-                              return GestureDetector(
-                                onTap: () => _paintCell(idx),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: isDone
-                                        ? palette[pIdx]
-                                        : (isHighlighted ? const Color(0xFFCBD5E1) : const Color(0xFFF8FAFC)),
-                                    border: Border.all(
-                                      color: isDone ? Colors.transparent : Colors.black26,
-                                      width: 0.4,
-                                    ),
-                                  ),
-                                  child: isDone
-                                      ? null
-                                      : Center(
-                                          child: FittedBox(
-                                            child: Text(
-                                              '${pIdx + 1}',
-                                              style: TextStyle(
-                                                color: isHighlighted ? Colors.black : Colors.black54,
-                                                fontWeight: isHighlighted ? FontWeight.bold : FontWeight.normal,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                              );
-                            },
-                          ),
+    );
+  }
+
+  Widget _buildBoard(double w, double h) {
+    return Container(
+      width: w, height: h,
+      decoration: BoxDecoration(border: Border.all(color: const Color(0xFF00F5D4), width: 2), borderRadius: BorderRadius.circular(8)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          double tileW = constraints.maxWidth / cols;
+          double tileH = constraints.maxHeight / rows;
+          return Stack(
+            children: List.generate(rows * cols, (index) {
+              int placed = _boardSlots[index];
+              return Positioned(
+                left: (index % cols) * tileW, top: (index ~/ cols) * tileH, width: tileW, height: tileH,
+                child: DragTarget<int>(
+                  onAcceptWithDetails: (details) => _handleDrop(details.data, index),
+                  builder: (context, candidate, rejected) {
+                    bool hover = candidate.isNotEmpty;
+                    return Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: hover ? Colors.white54 : Colors.white12, width: 1),
+                        color: hover ? Colors.white.withOpacity(0.1) : Colors.transparent,
+                      ),
+                      child: placed != -1 ? _buildPieceImage(placed, tileW, tileH) : null,
+                    );
+                  },
+                ),
+              );
+            }),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildTray(double w, double h) {
+    return Container(
+      width: w, height: h,
+      decoration: BoxDecoration(color: const Color(0xFF0F1626), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.white24)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return Stack(
+            children: _trayPieces.map((p) {
+              int id = p['id'];
+              double offsetX = p['offset']['dx'];
+              double offsetY = p['offset']['dy'];
+              double angle = p['angle'];
+              int z = p['z'];
+              
+              return Positioned(
+                left: 10 + (z % 3) * 20 + offsetX, top: 10 + (z ~/ 3) * 20 + offsetY,
+                child: Draggable<int>(
+                  data: id,
+                  onDragStarted: () {
+                    setState(() { p['z'] = _trayPieces.map((e) => e['z'] as int).reduce(max) + 1; });
+                  },
+                  feedback: Material(color: Colors.transparent, child: Transform.rotate(angle: angle, child: SizedBox(width: 60, height: 60, child: _buildPieceImage(id, 60, 60)))),
+                  childWhenDragging: const SizedBox(),
+                  child: GestureDetector(
+                    onTap: () { setState(() => _selectedPieceId = id); },
+                    child: Transform.rotate(
+                      angle: angle,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: _selectedPieceId == id ? Border.all(color: const Color(0xFF00F5D4), width: 3) : null,
                         ),
+                        child: _buildPieceImage(id, 50, 50),
                       ),
                     ),
                   ),
                 ),
-                // پالت رنگ‌ها در پایین
-                Container(
-                  height: 78,
-                  color: const Color(0xFF1E293B),
-                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: palette.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (context, i) {
-                      final selected = i == selectedPaletteIdx;
-                      final col = palette[i];
-                      final textCol = col.computeLuminance() > 0.5 ? Colors.black : Colors.white;
-                      return GestureDetector(
-                        onTap: () => setState(() => selectedPaletteIdx = i),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 150),
-                          width: selected ? 58 : 48,
-                          height: selected ? 58 : 48,
-                          decoration: BoxDecoration(
-                            color: col,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: selected ? const Color(0xFFFACC15) : Colors.white54,
-                              width: selected ? 3.5 : 1.5,
-                            ),
-                          ),
-                          child: Center(
-                            child: Text(
-                              '${i + 1}',
-                              style: TextStyle(color: textCol, fontWeight: FontWeight.bold, fontSize: 16),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
+              );
+            }).toList(),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        double h = constraints.maxHeight * 0.8;
+        double boardW = constraints.maxWidth * 0.65;
+        double trayW = constraints.maxWidth * 0.3;
+
+        Widget board = _buildBoard(boardW, h);
+        Widget tray = _buildTray(trayW, h);
+
+        Widget mainContent;
+        if (widget.layoutType == 0) {
+          mainContent = Row(mainAxisAlignment: MainAxisAlignment.center, children: [board, const SizedBox(width: 10), tray]);
+        } else if (widget.layoutType == 1) {
+          mainContent = Row(mainAxisAlignment: MainAxisAlignment.center, children: [tray, const SizedBox(width: 10), board]);
+        } else {
+          mainContent = Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            _buildTray(constraints.maxWidth * 0.15, h), const SizedBox(width: 5), board, const SizedBox(width: 5), _buildTray(constraints.maxWidth * 0.15, h)
+          ]);
+        }
+
+        return Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(onPressed: widget.onExit, icon: const Icon(Icons.arrow_back, color: Colors.redAccent)),
+                  Text('اشتباه: $_wrongAttempts', style: const TextStyle(color: Colors.white)),
+                  Row(children: [const Icon(Icons.monetization_on, color: Colors.amber, size: 20), Text(' ${widget.coins}', style: const TextStyle(color: Colors.amber, fontSize: 16, fontWeight: FontWeight.bold))]),
+                  Row(
+                    children: [
+                      ElevatedButton.icon(onPressed: _useNormalHint, icon: const Icon(Icons.lightbulb), label: const Text('۱ 🪙'), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00F5D4), foregroundColor: Colors.black)),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(onPressed: _usePlusHint, icon: const Icon(Icons.auto_awesome), label: const Text('۱۰ 🪙'), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF9B5DE5), foregroundColor: Colors.white)),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+            Expanded(child: Center(child: mainContent)),
+          ],
+        );
+      },
     );
   }
 }
